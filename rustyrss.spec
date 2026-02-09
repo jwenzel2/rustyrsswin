@@ -19,7 +19,7 @@ mkdir -p %{buildroot}%{_datadir}/icons/hicolor/128x128/apps
 mkdir -p %{buildroot}%{_datadir}/icons/hicolor/256x256/apps
 
 install -m 755 %{_sourcedir}/rustyrss %{buildroot}%{_bindir}/rustyrss
-install -m 644 %{_sourcedir}/rustyrss.desktop %{buildroot}%{_datadir}/applications/rustyrss.desktop
+install -m 644 %{_sourcedir}/com.rustyrss.app.desktop %{buildroot}%{_datadir}/applications/com.rustyrss.app.desktop
 install -m 644 %{_sourcedir}/rustyrss-48.png %{buildroot}%{_datadir}/icons/hicolor/48x48/apps/rustyrss.png
 install -m 644 %{_sourcedir}/rustyrss-128.png %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/rustyrss.png
 install -m 644 %{_sourcedir}/rustyrss-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/rustyrss.png
@@ -32,7 +32,7 @@ install -m 644 %{_sourcedir}/rustyrss-256.png %{buildroot}%{_datadir}/icons/hico
 
 %files
 %{_bindir}/rustyrss
-%{_datadir}/applications/rustyrss.desktop
+%{_datadir}/applications/com.rustyrss.app.desktop
 %{_datadir}/icons/hicolor/48x48/apps/rustyrss.png
 %{_datadir}/icons/hicolor/128x128/apps/rustyrss.png
 %{_datadir}/icons/hicolor/256x256/apps/rustyrss.png
