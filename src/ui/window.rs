@@ -56,6 +56,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let content_stack_clone = content_stack.clone();
         let article_model_clone = article_model.clone();
+        let sidebar_model_clone = sidebar_model.clone();
         article_list::connect_activation(&grid_view, move |position| {
             let Some(item) = article_model_clone.item(position) else {
                 return;
@@ -69,6 +70,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
             if !article.is_read {
                 let _ = database::mark_article_read(article.id);
                 article_obj.set_is_read(true);
+                sidebar::refresh_sidebar(&sidebar_model_clone);
             }
 
             // Build and show detail view

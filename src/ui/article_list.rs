@@ -86,6 +86,29 @@ pub fn build_article_grid() -> (gtk::ScrolledWindow, gtk::GridView, gio::ListSto
         } else {
             card.remove_css_class("read");
         }
+
+        // Reactively update the card when is_read changes
+        let card_for_signal = card.clone();
+        let handler_id = article.connect_notify_local(Some("is-read"), move |article, _| {
+            if article.is_read() {
+                card_for_signal.add_css_class("read");
+            } else {
+                card_for_signal.remove_css_class("read");
+            }
+        });
+        // Stash the handler ID so we can disconnect in unbind
+        unsafe { list_item.set_data("read-handler", handler_id); }
+    });
+
+    factory.connect_unbind(|_, list_item| {
+        let list_item = list_item.downcast_ref::<gtk::ListItem>().unwrap();
+        if let Some(article) = list_item.item().and_downcast::<ArticleObject>() {
+            let handler_id: Option<glib::SignalHandlerId> =
+                unsafe { list_item.steal_data("read-handler") };
+            if let Some(id) = handler_id {
+                article.disconnect(id);
+            }
+        }
     });
 
     let grid_view = gtk::GridView::builder()

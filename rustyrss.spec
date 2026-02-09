@@ -1,0 +1,26 @@
+Name:           rustyrss
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        A GTK4/libadwaita RSS reader
+
+License:        MIT
+URL:            https://github.com/rustyrss/rustyrss
+
+%description
+RustyRSS is a GTK4/libadwaita RSS reader that supports direct RSS/Atom feeds,
+GReader API (FreshRSS), and Fever API. Articles display in a newspaper-like
+card grid with a detail view and "Open in Browser" support.
+
+%install
+mkdir -p %{buildroot}%{_bindir}
+mkdir -p %{buildroot}%{_datadir}/applications
+mkdir -p %{buildroot}%{_datadir}/icons/hicolor/1024x1024/apps
+
+install -m 755 %{_sourcedir}/rustyrss %{buildroot}%{_bindir}/rustyrss
+install -m 644 %{_sourcedir}/rustyrss.desktop %{buildroot}%{_datadir}/applications/rustyrss.desktop
+install -m 644 %{_sourcedir}/icon.png %{buildroot}%{_datadir}/icons/hicolor/1024x1024/apps/rustyrss.png
+
+%files
+%{_bindir}/rustyrss
+%{_datadir}/applications/rustyrss.desktop
+%{_datadir}/icons/hicolor/1024x1024/apps/rustyrss.png
