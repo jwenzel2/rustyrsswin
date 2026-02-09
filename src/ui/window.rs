@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::storage::database;
-use crate::ui::{add_feed_dialog, article_list, article_view, sidebar};
+use crate::ui::{add_feed_dialog, article_list, article_view, preferences_dialog, sidebar, subscription_list};
 
 pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     let window = adw::ApplicationWindow::builder()
@@ -101,8 +101,84 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .tooltip_text("Refresh Feeds")
         .build();
 
+    // Hamburger menu
+    let menu = gio::Menu::new();
+    menu.append(Some("Manage Subscriptions"), Some("win.manage-subscriptions"));
+    menu.append(Some("Preferences"), Some("win.preferences"));
+
+    let menu_button = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(&menu)
+        .build();
+
     header.pack_start(&add_button);
+    header.pack_end(&menu_button);
     header.pack_end(&refresh_button);
+
+    // --- Window actions ---
+
+    // mark-all-read action (takes feed_id as i64 parameter)
+    {
+        let action = gio::SimpleAction::new("mark-all-read", Some(&i64::static_variant_type()));
+        let article_model = article_model.clone();
+        let sidebar_model = sidebar_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        action.connect_activate(move |_, param| {
+            if let Some(param) = param {
+                let feed_id: i64 = param.get().unwrap();
+                let _ = database::mark_all_articles_read_for_feed(feed_id);
+                sidebar::refresh_sidebar(&sidebar_model);
+                let fid = *current_feed_id.borrow();
+                refresh_articles(&article_model, fid);
+            }
+        });
+        window.add_action(&action);
+    }
+
+    // preferences action
+    {
+        let action = gio::SimpleAction::new("preferences", None);
+        let window_ref = window.clone();
+        let article_model = article_model.clone();
+        let sidebar_model = sidebar_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        let timer_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let timer_id_for_prefs = timer_id.clone();
+        let am_for_timer = article_model.clone();
+        let sm_for_timer = sidebar_model.clone();
+        let cfid_for_timer = current_feed_id.clone();
+        action.connect_activate(move |_, _| {
+            let timer_id = timer_id_for_prefs.clone();
+            let am = am_for_timer.clone();
+            let sm = sm_for_timer.clone();
+            let cfid = cfid_for_timer.clone();
+            preferences_dialog::show_preferences_dialog(&window_ref, move || {
+                // Restart the auto-refresh timer with new interval
+                start_auto_refresh(&am, &sm, &cfid, &timer_id);
+            });
+        });
+        window.add_action(&action);
+    }
+
+    // manage-subscriptions action
+    {
+        let action = gio::SimpleAction::new("manage-subscriptions", None);
+        let window_ref = window.clone();
+        let article_model = article_model.clone();
+        let sidebar_model = sidebar_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        action.connect_activate(move |_, _| {
+            let article_model = article_model.clone();
+            let sidebar_model = sidebar_model.clone();
+            let current_feed_id = current_feed_id.clone();
+            subscription_list::show_subscription_list(&window_ref, move || {
+                sidebar::refresh_sidebar(&sidebar_model);
+                let feed_id = *current_feed_id.borrow();
+                refresh_articles(&article_model, feed_id);
+            });
+        });
+        window.add_action(&action);
+    }
 
     // Add feed button handler
     {
@@ -177,31 +253,10 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     sidebar::refresh_sidebar(&sidebar_model);
     refresh_articles(&article_model, None);
 
-    // Auto-refresh every 5 minutes
+    // Auto-refresh with configurable interval
     {
-        let article_model = article_model.clone();
-        let sidebar_model = sidebar_model.clone();
-        let current_feed_id = current_feed_id.clone();
-        glib::timeout_add_seconds_local(300, move || {
-            let article_model = article_model.clone();
-            let sidebar_model = sidebar_model.clone();
-            let current_feed_id = current_feed_id.clone();
-
-            let (sender, receiver) = async_channel::bounded::<()>(1);
-            std::thread::spawn(move || {
-                refresh_all_feeds();
-                let _ = sender.send_blocking(());
-            });
-
-            glib::spawn_future_local(async move {
-                let _ = receiver.recv().await;
-                sidebar::refresh_sidebar(&sidebar_model);
-                let feed_id = *current_feed_id.borrow();
-                refresh_articles(&article_model, feed_id);
-            });
-
-            glib::ControlFlow::Continue
-        });
+        let timer_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        start_auto_refresh(&article_model, &sidebar_model, &current_feed_id, &timer_id);
     }
 
     // Keyboard shortcut: Escape to go back from article detail to grid
@@ -219,6 +274,48 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     }
 
     window
+}
+
+fn start_auto_refresh(
+    article_model: &gio::ListStore,
+    sidebar_model: &gio::ListStore,
+    current_feed_id: &Rc<RefCell<Option<i64>>>,
+    timer_id: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    // Remove old timer if any
+    if let Some(old_id) = timer_id.borrow_mut().take() {
+        old_id.remove();
+    }
+
+    let interval_secs = database::get_refresh_interval_minutes() * 60;
+
+    let article_model = article_model.clone();
+    let sidebar_model = sidebar_model.clone();
+    let current_feed_id = current_feed_id.clone();
+    let timer_id = timer_id.clone();
+
+    let source_id = glib::timeout_add_seconds_local(interval_secs, move || {
+        let article_model = article_model.clone();
+        let sidebar_model = sidebar_model.clone();
+        let current_feed_id = current_feed_id.clone();
+
+        let (sender, receiver) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            refresh_all_feeds();
+            let _ = sender.send_blocking(());
+        });
+
+        glib::spawn_future_local(async move {
+            let _ = receiver.recv().await;
+            sidebar::refresh_sidebar(&sidebar_model);
+            let feed_id = *current_feed_id.borrow();
+            refresh_articles(&article_model, feed_id);
+        });
+
+        glib::ControlFlow::Continue
+    });
+
+    *timer_id.borrow_mut() = Some(source_id);
 }
 
 fn refresh_articles(model: &gio::ListStore, feed_id: Option<i64>) {
@@ -239,6 +336,7 @@ fn refresh_all_feeds() {
     use crate::models::SourceType;
 
     let sources = database::get_all_sources().unwrap_or_default();
+    let max_articles = database::get_max_articles_per_feed();
 
     for source in &sources {
         match source.source_type {
@@ -252,6 +350,7 @@ fn refresh_all_feeds() {
                                 let _ = database::insert_article(&article);
                             }
                             let _ = database::update_feed_last_fetched(feed.id);
+                            let _ = database::prune_articles_for_feed(feed.id, max_articles);
                         }
                         Err(e) => log::error!("Failed to refresh feed {}: {e}", feed.feed_url),
                     }
@@ -276,6 +375,7 @@ fn refresh_all_feeds() {
                                             let _ = database::insert_article(&article);
                                         }
                                         let _ = database::update_feed_last_fetched(feed.id);
+                                        let _ = database::prune_articles_for_feed(feed.id, max_articles);
                                     }
                                     Err(e) => log::error!(
                                         "Failed to refresh GReader feed {}: {e}",
@@ -305,6 +405,7 @@ fn refresh_all_feeds() {
                                 }
                                 for feed in &feeds {
                                     let _ = database::update_feed_last_fetched(feed.id);
+                                    let _ = database::prune_articles_for_feed(feed.id, max_articles);
                                 }
                             }
                             Err(e) => log::error!("Failed to refresh Fever feeds: {e}"),

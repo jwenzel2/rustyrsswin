@@ -1,4 +1,5 @@
 use adw::prelude::*;
+use webkit6::prelude::*;
 
 use crate::models::Article;
 
@@ -34,37 +35,43 @@ pub fn build_article_detail<F: Fn() + 'static>(article: &Article, on_back: F) ->
     back_label.add_css_class("dim-label");
     action_bar.append(&back_label);
 
+    // Open in Browser button in action bar
+    if let Some(ref url) = article.url {
+        if !url.is_empty() {
+            let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            spacer.set_hexpand(true);
+            action_bar.append(&spacer);
+
+            let open_button = gtk::Button::builder()
+                .icon_name("external-link-symbolic")
+                .tooltip_text("Open in Browser")
+                .build();
+            open_button.add_css_class("flat");
+            let url_clone = url.clone();
+            open_button.connect_clicked(move |_| {
+                let _ = webbrowser::open(&url_clone);
+            });
+            action_bar.append(&open_button);
+        }
+    }
+
     outer.append(&action_bar);
     outer.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-    // Scrollable content
-    let scrolled = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .build();
+    // Build HTML content for WebView
+    let body_html = article
+        .content
+        .as_deref()
+        .or(article.summary.as_deref())
+        .unwrap_or("<p>No content available.</p>");
 
-    let content_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content_box.set_margin_start(24);
-    content_box.set_margin_end(24);
-    content_box.set_margin_top(24);
-    content_box.set_margin_bottom(24);
-    content_box.set_halign(gtk::Align::Fill);
-    content_box.set_valign(gtk::Align::Start);
+    let clean_html = ammonia::clean(body_html);
 
-    // Title
-    let title = gtk::Label::new(Some(&article.title));
-    title.set_halign(gtk::Align::Start);
-    title.set_wrap(true);
-    title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    title.add_css_class("title-1");
-    title.set_selectable(true);
-    content_box.append(&title);
-
-    // Metadata line
+    // Build metadata line
     let mut meta_parts = Vec::new();
     if let Some(ref author) = article.author {
         if !author.is_empty() {
-            meta_parts.push(author.clone());
+            meta_parts.push(glib::markup_escape_text(author).to_string());
         }
     }
     if let Some(ref published) = article.published {
@@ -72,71 +79,129 @@ pub fn build_article_detail<F: Fn() + 'static>(article: &Article, on_back: F) ->
             if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(published) {
                 meta_parts.push(dt.format("%B %d, %Y at %H:%M").to_string());
             } else {
-                meta_parts.push(published.clone());
+                meta_parts.push(glib::markup_escape_text(published).to_string());
             }
         }
     }
     if let Some(ref feed_title) = article.feed_title {
         if !feed_title.is_empty() {
-            meta_parts.push(feed_title.clone());
+            meta_parts.push(glib::markup_escape_text(feed_title).to_string());
         }
     }
 
-    if !meta_parts.is_empty() {
-        let meta_label = gtk::Label::new(Some(&meta_parts.join("  •  ")));
-        meta_label.set_halign(gtk::Align::Start);
-        meta_label.set_wrap(true);
-        meta_label.add_css_class("dim-label");
-        content_box.append(&meta_label);
-    }
+    let meta_html = if meta_parts.is_empty() {
+        String::new()
+    } else {
+        format!("<p class=\"meta\">{}</p>", meta_parts.join("  &bull;  "))
+    };
 
-    // Separator
-    content_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let title_escaped = glib::markup_escape_text(&article.title);
 
-    // Article content
-    let body_text = article
-        .content
-        .as_deref()
-        .or(article.summary.as_deref())
-        .unwrap_or("No content available.");
+    // Detect dark/light theme
+    let style_manager = adw::StyleManager::default();
+    let is_dark = style_manager.is_dark();
+    let (bg_color, fg_color, link_color, meta_color) = if is_dark {
+        ("#1e1e1e", "#e0e0e0", "#6cb4ee", "#999")
+    } else {
+        ("#fafafa", "#1a1a1a", "#1a73e8", "#666")
+    };
 
-    // Use a plain text rendering of the content
-    let plain_text = html2text::from_read(body_text.as_bytes(), 80).unwrap_or_default();
+    let full_html = format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+    * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+    body {{
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 16px;
+        line-height: 1.6;
+        color: {fg_color};
+        background: {bg_color};
+        padding: 24px;
+        max-width: 800px;
+        margin: 0 auto;
+    }}
+    h1 {{
+        font-size: 1.6em;
+        margin-bottom: 8px;
+        line-height: 1.3;
+    }}
+    .meta {{
+        color: {meta_color};
+        font-size: 0.9em;
+        margin-bottom: 16px;
+    }}
+    hr {{
+        border: none;
+        border-top: 1px solid {meta_color}40;
+        margin: 16px 0;
+    }}
+    a {{ color: {link_color}; }}
+    img {{ max-width: 100%; height: auto; border-radius: 4px; }}
+    pre, code {{
+        background: {meta_color}20;
+        border-radius: 4px;
+        padding: 2px 6px;
+        font-size: 0.9em;
+    }}
+    pre {{ padding: 12px; overflow-x: auto; }}
+    pre code {{ background: none; padding: 0; }}
+    blockquote {{
+        border-left: 3px solid {link_color};
+        padding-left: 12px;
+        margin: 12px 0;
+        color: {meta_color};
+    }}
+    p, ul, ol {{ margin-bottom: 12px; }}
+</style>
+</head>
+<body>
+<h1>{title_escaped}</h1>
+{meta_html}
+<hr>
+{clean_html}
+</body>
+</html>"#
+    );
 
-    let body = gtk::Label::new(Some(&plain_text));
-    body.set_halign(gtk::Align::Start);
-    body.set_valign(gtk::Align::Start);
-    body.set_wrap(true);
-    body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    body.set_selectable(true);
-    body.set_hexpand(true);
-    content_box.append(&body);
+    // WebView
+    let webview = webkit6::WebView::new();
+    webview.set_vexpand(true);
+    webview.set_hexpand(true);
 
-    // Open in Browser button
-    if let Some(ref url) = article.url {
-        if !url.is_empty() {
-            let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            button_box.set_halign(gtk::Align::Center);
-            button_box.set_margin_top(24);
-            button_box.set_margin_bottom(24);
+    // Transparent background to blend with app
+    let bg = gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+    webview.set_background_color(&bg);
 
-            let open_button = gtk::Button::builder()
-                .label("Open in Browser")
-                .build();
-            open_button.add_css_class("suggested-action");
-            open_button.add_css_class("pill");
+    webview.load_html(&full_html, None);
 
-            let url_clone = url.clone();
-            open_button.connect_clicked(move |_| {
-                let _ = webbrowser::open(&url_clone);
-            });
-
-            button_box.append(&open_button);
-            content_box.append(&button_box);
+    // Intercept navigation to open links in external browser
+    webview.connect_decide_policy(|_webview, decision, decision_type| {
+        if decision_type == webkit6::PolicyDecisionType::NavigationAction {
+            if let Some(nav_decision) = decision.downcast_ref::<webkit6::NavigationPolicyDecision>() {
+                if let Some(mut nav_action) = nav_decision.navigation_action() {
+                    if let Some(request) = nav_action.request() {
+                        if let Some(uri) = request.uri() {
+                            let uri_str = uri.as_str();
+                            // Only intercept user-initiated link clicks, not our initial load
+                            if uri_str.starts_with("http://") || uri_str.starts_with("https://") {
+                                if nav_action.navigation_type() == webkit6::NavigationType::LinkClicked {
+                                    let _ = webbrowser::open(uri_str);
+                                    decision.ignore();
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-    }
+        false
+    });
 
-    scrolled.set_child(Some(&content_box));
-    outer.append(&scrolled);
+    outer.append(&webview);
     outer
 }

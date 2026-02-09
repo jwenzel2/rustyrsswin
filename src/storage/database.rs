@@ -51,6 +51,11 @@ pub fn init_db() -> Result<()> {
             is_read INTEGER NOT NULL DEFAULT 0,
             is_saved INTEGER NOT NULL DEFAULT 0,
             UNIQUE(feed_id, url)
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         );"
     )?;
 
@@ -285,6 +290,70 @@ pub fn get_total_unread_count() -> Result<i32> {
             [],
             |row| row.get(0),
         )
+    })
+}
+
+// --- Settings ---
+
+pub fn get_setting(key: &str) -> Result<Option<String>> {
+    with_db(|conn| {
+        let mut stmt = conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row.get(0)?))
+        } else {
+            Ok(None)
+        }
+    })
+}
+
+pub fn set_setting(key: &str, value: &str) -> Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn get_refresh_interval_minutes() -> u32 {
+    get_setting("refresh_interval_minutes")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(15)
+}
+
+pub fn get_max_articles_per_feed() -> i64 {
+    get_setting("max_articles_per_feed")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(250)
+}
+
+pub fn mark_all_articles_read_for_feed(feed_id: i64) -> Result<usize> {
+    with_db(|conn| {
+        let changed = conn.execute(
+            "UPDATE articles SET is_read = 1 WHERE feed_id = ?1 AND is_read = 0",
+            params![feed_id],
+        )?;
+        Ok(changed)
+    })
+}
+
+pub fn prune_articles_for_feed(feed_id: i64, max_articles: i64) -> Result<usize> {
+    with_db(|conn| {
+        let changed = conn.execute(
+            "DELETE FROM articles WHERE id IN (
+                SELECT id FROM articles WHERE feed_id = ?1
+                ORDER BY published DESC, id DESC
+                LIMIT -1 OFFSET ?2
+            )",
+            params![feed_id, max_articles],
+        )?;
+        Ok(changed)
     })
 }
 

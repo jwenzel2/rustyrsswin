@@ -70,6 +70,55 @@ pub fn build_sidebar() -> (gtk::Box, gio::ListStore) {
 
         hbox.append(&label);
         hbox.append(&badge);
+
+        // Right-click gesture for context menu
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(3); // right click
+
+        let list_item_weak = list_item.downgrade();
+        gesture.connect_pressed(move |gesture, _n_press, x, y| {
+            let Some(list_item) = list_item_weak.upgrade() else {
+                return;
+            };
+            let Some(row) = list_item.item().and_downcast::<SidebarRow>() else {
+                return;
+            };
+
+            // Don't show menu for headers or "All Articles"
+            let feed_id = row.feed_id();
+            if row.is_header() || feed_id < 0 {
+                return;
+            }
+
+            let Some(widget) = gesture.widget() else {
+                return;
+            };
+
+            let popover = gtk::Popover::new();
+            popover.set_parent(&widget);
+            popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+
+            let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let mark_btn = gtk::Button::builder()
+                .label("Mark All as Read")
+                .build();
+            mark_btn.add_css_class("flat");
+
+            let popover_ref = popover.clone();
+            mark_btn.connect_clicked(move |btn| {
+                let _ = btn.activate_action(
+                    "win.mark-all-read",
+                    Some(&feed_id.to_variant()),
+                );
+                popover_ref.popdown();
+            });
+
+            menu_box.append(&mark_btn);
+            popover.set_child(Some(&menu_box));
+            popover.popup();
+        });
+
+        hbox.add_controller(gesture);
         list_item.set_child(Some(&hbox));
     });
 
