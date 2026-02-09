@@ -16,6 +16,7 @@ fn main() {
         .build();
 
     application.connect_activate(|app| {
+        gtk::Window::set_default_icon_name("rustyrss");
         app::activate(app);
     });
 
