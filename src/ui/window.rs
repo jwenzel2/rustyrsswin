@@ -119,6 +119,34 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
 
     // --- Window actions ---
 
+    // mark-article-read action (takes article_id as i64 parameter)
+    {
+        let action = gio::SimpleAction::new("mark-article-read", Some(&i64::static_variant_type()));
+        let article_model = article_model.clone();
+        let sidebar_model = sidebar_model.clone();
+        action.connect_activate(move |_, param| {
+            if let Some(param) = param {
+                let article_id: i64 = param.get().unwrap();
+                let _ = database::mark_article_read(article_id);
+
+                for i in 0..article_model.n_items() {
+                    if let Some(item) = article_model.item(i) {
+                        let article_obj = item
+                            .downcast_ref::<crate::models::ArticleObject>()
+                            .unwrap();
+                        if article_obj.article_id() == article_id {
+                            article_obj.set_is_read(true);
+                            break;
+                        }
+                    }
+                }
+
+                sidebar::refresh_sidebar(&sidebar_model);
+            }
+        });
+        window.add_action(&action);
+    }
+
     // mark-all-read action (takes feed_id as i64 parameter)
     {
         let action = gio::SimpleAction::new("mark-all-read", Some(&i64::static_variant_type()));
