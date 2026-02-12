@@ -118,9 +118,20 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .menu_model(&menu)
         .build();
 
+    let title_label = gtk::Label::new(Some("RustyRSS"));
+    title_label.add_css_class("title");
+    title_label.set_hexpand(true);
+    title_label.set_halign(gtk::Align::Center);
+
+    let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    title_box.set_hexpand(true);
+    title_box.set_halign(gtk::Align::Center);
+    title_box.append(&title_label);
+    title_box.append(&search_revealer);
+
     header.pack_start(&add_button);
     header.pack_start(&search_button);
-    header.set_title_widget(Some(&search_revealer));
+    header.set_title_widget(Some(&title_box));
     header.pack_end(&menu_button);
     header.pack_end(&refresh_button);
 
