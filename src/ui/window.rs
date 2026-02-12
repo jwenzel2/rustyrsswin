@@ -103,6 +103,11 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .child(&search_entry)
         .build();
 
+    let title_label = gtk::Label::new(Some("RustyRSS"));
+    title_label.add_css_class("title");
+    title_label.set_hexpand(true);
+    title_label.set_halign(gtk::Align::Center);
+
     let refresh_button = gtk::Button::builder()
         .icon_name("view-refresh-symbolic")
         .tooltip_text("Refresh Feeds")
@@ -118,20 +123,10 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .menu_model(&menu)
         .build();
 
-    let title_label = gtk::Label::new(Some("RustyRSS"));
-    title_label.add_css_class("title");
-    title_label.set_hexpand(true);
-    title_label.set_halign(gtk::Align::Center);
-
-    let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    title_box.set_hexpand(true);
-    title_box.set_halign(gtk::Align::Center);
-    title_box.append(&title_label);
-    title_box.append(&search_revealer);
-
     header.pack_start(&add_button);
     header.pack_start(&search_button);
-    header.set_title_widget(Some(&title_box));
+    header.pack_start(&search_revealer);
+    header.set_title_widget(Some(&title_label));
     header.pack_end(&menu_button);
     header.pack_end(&refresh_button);
 
@@ -189,6 +184,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let action = gio::SimpleAction::new("preferences", None);
         let window_ref = window.clone();
+        let app = app.clone();
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
@@ -205,9 +201,10 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
             let sm = sm_for_timer.clone();
             let cfid = cfid_for_timer.clone();
             let csearch = csearch_for_timer.clone();
+            let app = app.clone();
             preferences_dialog::show_preferences_dialog(&window_ref, move || {
                 // Restart the auto-refresh timer with new interval
-                start_auto_refresh(&am, &sm, &cfid, &csearch, &timer_id);
+                start_auto_refresh(&app, &am, &sm, &cfid, &csearch, &timer_id);
             });
         });
         window.add_action(&action);
@@ -257,25 +254,39 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         });
     }
 
+    let clear_search = std::rc::Rc::new({
+        let article_model = article_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
+        let search_entry = search_entry.clone();
+        let search_revealer = search_revealer.clone();
+        let search_button = search_button.clone();
+        move || {
+            if current_search.borrow().is_some() || search_revealer.reveals_child() {
+                *current_search.borrow_mut() = None;
+                search_entry.set_text("");
+                search_revealer.set_reveal_child(false);
+                search_button.set_icon_name("system-search-symbolic");
+                search_button.set_tooltip_text(Some("Search Articles"));
+                let feed_id = *current_feed_id.borrow();
+                refresh_articles(&article_model, feed_id, None);
+            } else {
+                search_revealer.set_reveal_child(false);
+            }
+        }
+    });
+
     // Search button + entry handlers
     {
-        let article_model_for_click = article_model.clone();
-        let current_feed_id_for_click = current_feed_id.clone();
         let current_search_for_click = current_search.clone();
         let search_entry_for_click = search_entry.clone();
         let search_revealer_for_click = search_revealer.clone();
-        let search_button_for_click = search_button.clone();
+        let clear_search = clear_search.clone();
 
         search_button.connect_clicked(move |_| {
             let is_searching = current_search_for_click.borrow().is_some();
             if is_searching {
-                *current_search_for_click.borrow_mut() = None;
-                search_entry_for_click.set_text("");
-                search_revealer_for_click.set_reveal_child(false);
-                search_button_for_click.set_icon_name("system-search-symbolic");
-                search_button_for_click.set_tooltip_text(Some("Search Articles"));
-                let feed_id = *current_feed_id_for_click.borrow();
-                refresh_articles(&article_model_for_click, feed_id, None);
+                clear_search();
             } else {
                 search_revealer_for_click.set_reveal_child(true);
                 search_entry_for_click.grab_focus();
@@ -317,7 +328,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         let search_button = search_button.clone();
         sidebar::connect_selection(&sidebar_widget, move |feed_id| {
             *current_feed_id.borrow_mut() = feed_id;
-            if current_search.borrow().is_some() {
+            if current_search.borrow().is_some() || search_revealer.reveals_child() {
                 *current_search.borrow_mut() = None;
                 search_entry.set_text("");
                 search_revealer.set_reveal_child(false);
@@ -327,6 +338,16 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
             content_stack.set_visible_child_name("grid");
             refresh_articles(&article_model, feed_id, None);
         });
+    }
+
+    // Clear search when clicking in the content area (article list or detail)
+    {
+        let clear_search = clear_search.clone();
+        let gesture = gtk::GestureClick::new();
+        gesture.connect_pressed(move |_, _, _, _| {
+            clear_search();
+        });
+        content_stack.add_controller(gesture);
     }
 
     // Refresh button handler
@@ -391,6 +412,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let timer_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         start_auto_refresh(
+            app,
             &article_model,
             &sidebar_model,
             &current_feed_id,
@@ -417,6 +439,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
 }
 
 fn start_auto_refresh(
+    app: &adw::Application,
     article_model: &gio::ListStore,
     sidebar_model: &gio::ListStore,
     current_feed_id: &Rc<RefCell<Option<i64>>>,
@@ -430,6 +453,7 @@ fn start_auto_refresh(
 
     let interval_secs = database::get_refresh_interval_minutes() * 60;
 
+    let app = app.clone();
     let article_model = article_model.clone();
     let sidebar_model = sidebar_model.clone();
     let current_feed_id = current_feed_id.clone();
@@ -437,10 +461,12 @@ fn start_auto_refresh(
     let timer_id = timer_id.clone();
 
     let source_id = glib::timeout_add_seconds_local(interval_secs, move || {
+        let app = app.clone();
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
         let current_search = current_search.clone();
+        let pre_count = database::get_article_count().unwrap_or(0);
 
         let (sender, receiver) = async_channel::bounded::<()>(1);
         std::thread::spawn(move || {
@@ -454,6 +480,21 @@ fn start_auto_refresh(
             let feed_id = *current_feed_id.borrow();
             let search = current_search.borrow().clone();
             refresh_articles(&article_model, feed_id, search.as_deref());
+
+            if database::get_notifications_enabled() {
+                let post_count = database::get_article_count().unwrap_or(pre_count);
+                if post_count > pre_count {
+                    let new_count = post_count - pre_count;
+                    let body = if new_count == 1 {
+                        "1 new article".to_string()
+                    } else {
+                        format!("{new_count} new articles")
+                    };
+                    let notification = gio::Notification::new("RustyRSS");
+                    notification.set_body(Some(&body));
+                    app.send_notification(Some("new-articles"), &notification);
+                }
+            }
         });
 
         glib::ControlFlow::Continue

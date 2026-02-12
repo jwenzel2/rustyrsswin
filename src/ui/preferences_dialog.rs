@@ -52,6 +52,20 @@ pub fn show_preferences_dialog<F: Fn() + 'static>(
     retention_group.add(&max_row);
     page.add(&retention_group);
 
+    // --- Notifications ---
+    let notifications_group = adw::PreferencesGroup::builder()
+        .title("Notifications")
+        .build();
+
+    let notifications_row = adw::SwitchRow::builder()
+        .title("New article notifications")
+        .subtitle("Show a notification after auto-refresh when new articles arrive")
+        .active(database::get_notifications_enabled())
+        .build();
+
+    notifications_group.add(&notifications_row);
+    page.add(&notifications_group);
+
     dialog.add(&page);
 
     // Save on close
@@ -74,6 +88,17 @@ pub fn show_preferences_dialog<F: Fn() + 'static>(
         max_adj.connect_value_changed(move |adj| {
             let val = adj.value() as i64;
             let _ = database::set_setting("max_articles_per_feed", &val.to_string());
+            on_settings_changed();
+        });
+    }
+
+    {
+        let on_settings_changed = on_settings_changed.clone();
+        notifications_row.connect_active_notify(move |row| {
+            let _ = database::set_setting(
+                "notifications_enabled",
+                if row.is_active() { "true" } else { "false" },
+            );
             on_settings_changed();
         });
     }

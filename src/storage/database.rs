@@ -328,6 +328,10 @@ pub fn get_total_unread_count() -> Result<i32> {
     })
 }
 
+pub fn get_article_count() -> Result<i64> {
+    with_db(|conn| conn.query_row("SELECT COUNT(*) FROM articles", [], |row| row.get(0)))
+}
+
 // --- Settings ---
 
 pub fn get_setting(key: &str) -> Result<Option<String>> {
@@ -366,6 +370,14 @@ pub fn get_max_articles_per_feed() -> i64 {
         .flatten()
         .and_then(|v| v.parse().ok())
         .unwrap_or(250)
+}
+
+pub fn get_notifications_enabled() -> bool {
+    get_setting("notifications_enabled")
+        .ok()
+        .flatten()
+        .map(|v| v == "true")
+        .unwrap_or(true)
 }
 
 pub fn mark_all_articles_read_for_feed(feed_id: i64) -> Result<usize> {

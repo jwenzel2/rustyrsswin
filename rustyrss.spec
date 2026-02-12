@@ -1,6 +1,6 @@
 Name:           rustyrss
-Version:        0.1.4
-Release:        5%{?dist}
+Version:        0.1.5
+Release:        6%{?dist}
 Summary:        A GTK4/libadwaita RSS reader
 
 License:        MIT
@@ -38,5 +38,5 @@ install -m 644 %{_sourcedir}/rustyrss-256.png %{buildroot}%{_datadir}/icons/hico
 %{_datadir}/icons/hicolor/256x256/apps/rustyrss.png
 
 %changelog
-* Thu Feb 12 2026 RustyRSS Developers <noreply@example.com> - 0.1.4-5
-- Center title in header bar.
+* Thu Feb 12 2026 RustyRSS Developers <noreply@example.com> - 0.1.5-6
+- Fix search bar placement and click-to-clear behavior.
