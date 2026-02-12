@@ -36,21 +36,10 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
 
     // Shared state for current filter
     let current_feed_id: Rc<RefCell<Option<i64>>> = Rc::new(RefCell::new(None));
+    let current_search: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
     // Sidebar
     let (sidebar_widget, sidebar_model) = sidebar::build_sidebar();
-
-    // Wire sidebar selection to filter articles
-    {
-        let article_model = article_model.clone();
-        let current_feed_id = current_feed_id.clone();
-        let content_stack = content_stack.clone();
-        sidebar::connect_selection(&sidebar_widget, move |feed_id| {
-            *current_feed_id.borrow_mut() = feed_id;
-            content_stack.set_visible_child_name("grid");
-            refresh_articles(&article_model, feed_id);
-        });
-    }
 
     // Wire article double-click to show detail view
     {
@@ -98,6 +87,22 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .tooltip_text("Add Feed")
         .build();
 
+    let search_button = gtk::Button::builder()
+        .icon_name("system-search-symbolic")
+        .tooltip_text("Search Articles")
+        .build();
+
+    let search_entry = gtk::SearchEntry::builder()
+        .placeholder_text("Search articles")
+        .hexpand(true)
+        .build();
+
+    let search_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .reveal_child(false)
+        .child(&search_entry)
+        .build();
+
     let refresh_button = gtk::Button::builder()
         .icon_name("view-refresh-symbolic")
         .tooltip_text("Refresh Feeds")
@@ -114,6 +119,8 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .build();
 
     header.pack_start(&add_button);
+    header.pack_start(&search_button);
+    header.set_title_widget(Some(&search_revealer));
     header.pack_end(&menu_button);
     header.pack_end(&refresh_button);
 
@@ -153,13 +160,15 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
         action.connect_activate(move |_, param| {
             if let Some(param) = param {
                 let feed_id: i64 = param.get().unwrap();
                 let _ = database::mark_all_articles_read_for_feed(feed_id);
                 sidebar::refresh_sidebar(&sidebar_model);
                 let fid = *current_feed_id.borrow();
-                refresh_articles(&article_model, fid);
+                let search = current_search.borrow().clone();
+                refresh_articles(&article_model, fid, search.as_deref());
             }
         });
         window.add_action(&action);
@@ -172,19 +181,22 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
         let timer_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let timer_id_for_prefs = timer_id.clone();
         let am_for_timer = article_model.clone();
         let sm_for_timer = sidebar_model.clone();
         let cfid_for_timer = current_feed_id.clone();
+        let csearch_for_timer = current_search.clone();
         action.connect_activate(move |_, _| {
             let timer_id = timer_id_for_prefs.clone();
             let am = am_for_timer.clone();
             let sm = sm_for_timer.clone();
             let cfid = cfid_for_timer.clone();
+            let csearch = csearch_for_timer.clone();
             preferences_dialog::show_preferences_dialog(&window_ref, move || {
                 // Restart the auto-refresh timer with new interval
-                start_auto_refresh(&am, &sm, &cfid, &timer_id);
+                start_auto_refresh(&am, &sm, &cfid, &csearch, &timer_id);
             });
         });
         window.add_action(&action);
@@ -197,14 +209,17 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
         action.connect_activate(move |_, _| {
             let article_model = article_model.clone();
             let sidebar_model = sidebar_model.clone();
             let current_feed_id = current_feed_id.clone();
+            let current_search = current_search.clone();
             subscription_list::show_subscription_list(&window_ref, move || {
                 sidebar::refresh_sidebar(&sidebar_model);
                 let feed_id = *current_feed_id.borrow();
-                refresh_articles(&article_model, feed_id);
+                let search = current_search.borrow().clone();
+                refresh_articles(&article_model, feed_id, search.as_deref());
             });
         });
         window.add_action(&action);
@@ -216,15 +231,90 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
         add_button.connect_clicked(move |_| {
             let article_model = article_model.clone();
             let sidebar_model = sidebar_model.clone();
             let current_feed_id = current_feed_id.clone();
+            let current_search = current_search.clone();
             add_feed_dialog::show_add_feed_dialog(&window_ref, move || {
                 sidebar::refresh_sidebar(&sidebar_model);
                 let feed_id = *current_feed_id.borrow();
-                refresh_articles(&article_model, feed_id);
+                let search = current_search.borrow().clone();
+                refresh_articles(&article_model, feed_id, search.as_deref());
             });
+        });
+    }
+
+    // Search button + entry handlers
+    {
+        let article_model_for_click = article_model.clone();
+        let current_feed_id_for_click = current_feed_id.clone();
+        let current_search_for_click = current_search.clone();
+        let search_entry_for_click = search_entry.clone();
+        let search_revealer_for_click = search_revealer.clone();
+        let search_button_for_click = search_button.clone();
+
+        search_button.connect_clicked(move |_| {
+            let is_searching = current_search_for_click.borrow().is_some();
+            if is_searching {
+                *current_search_for_click.borrow_mut() = None;
+                search_entry_for_click.set_text("");
+                search_revealer_for_click.set_reveal_child(false);
+                search_button_for_click.set_icon_name("system-search-symbolic");
+                search_button_for_click.set_tooltip_text(Some("Search Articles"));
+                let feed_id = *current_feed_id_for_click.borrow();
+                refresh_articles(&article_model_for_click, feed_id, None);
+            } else {
+                search_revealer_for_click.set_reveal_child(true);
+                search_entry_for_click.grab_focus();
+            }
+        });
+
+        let article_model = article_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
+        let search_button = search_button.clone();
+        let search_revealer = search_revealer.clone();
+        search_entry.connect_changed(move |entry| {
+            let text = entry.text().to_string();
+            let trimmed = text.trim().to_string();
+            let feed_id = *current_feed_id.borrow();
+            if trimmed.is_empty() {
+                *current_search.borrow_mut() = None;
+                search_button.set_icon_name("system-search-symbolic");
+                search_button.set_tooltip_text(Some("Search Articles"));
+                refresh_articles(&article_model, feed_id, None);
+            } else {
+                *current_search.borrow_mut() = Some(trimmed.clone());
+                search_button.set_icon_name("process-stop-symbolic");
+                search_button.set_tooltip_text(Some("Clear Search"));
+                search_revealer.set_reveal_child(true);
+                refresh_articles(&article_model, feed_id, Some(&trimmed));
+            }
+        });
+    }
+
+    // Wire sidebar selection to filter articles (also clears search)
+    {
+        let article_model = article_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
+        let content_stack = content_stack.clone();
+        let search_entry = search_entry.clone();
+        let search_revealer = search_revealer.clone();
+        let search_button = search_button.clone();
+        sidebar::connect_selection(&sidebar_widget, move |feed_id| {
+            *current_feed_id.borrow_mut() = feed_id;
+            if current_search.borrow().is_some() {
+                *current_search.borrow_mut() = None;
+                search_entry.set_text("");
+                search_revealer.set_reveal_child(false);
+                search_button.set_icon_name("system-search-symbolic");
+                search_button.set_tooltip_text(Some("Search Articles"));
+            }
+            content_stack.set_visible_child_name("grid");
+            refresh_articles(&article_model, feed_id, None);
         });
     }
 
@@ -233,11 +323,13 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
         refresh_button.connect_clicked(move |btn| {
             btn.set_sensitive(false);
             let article_model = article_model.clone();
             let sidebar_model = sidebar_model.clone();
             let current_feed_id = current_feed_id.clone();
+            let current_search = current_search.clone();
             let btn = btn.clone();
 
             let (sender, receiver) = async_channel::bounded::<()>(1);
@@ -250,7 +342,8 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
                 let _ = receiver.recv().await;
                 sidebar::refresh_sidebar(&sidebar_model);
                 let feed_id = *current_feed_id.borrow();
-                refresh_articles(&article_model, feed_id);
+                let search = current_search.borrow().clone();
+                refresh_articles(&article_model, feed_id, search.as_deref());
                 btn.set_sensitive(true);
             });
         });
@@ -281,12 +374,18 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
 
     // Initial load
     sidebar::refresh_sidebar(&sidebar_model);
-    refresh_articles(&article_model, None);
+    refresh_articles(&article_model, None, None);
 
     // Auto-refresh with configurable interval
     {
         let timer_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        start_auto_refresh(&article_model, &sidebar_model, &current_feed_id, &timer_id);
+        start_auto_refresh(
+            &article_model,
+            &sidebar_model,
+            &current_feed_id,
+            &current_search,
+            &timer_id,
+        );
     }
 
     // Keyboard shortcut: Escape to go back from article detail to grid
@@ -310,6 +409,7 @@ fn start_auto_refresh(
     article_model: &gio::ListStore,
     sidebar_model: &gio::ListStore,
     current_feed_id: &Rc<RefCell<Option<i64>>>,
+    current_search: &Rc<RefCell<Option<String>>>,
     timer_id: &Rc<RefCell<Option<glib::SourceId>>>,
 ) {
     // Remove old timer if any
@@ -322,12 +422,14 @@ fn start_auto_refresh(
     let article_model = article_model.clone();
     let sidebar_model = sidebar_model.clone();
     let current_feed_id = current_feed_id.clone();
+    let current_search = current_search.clone();
     let timer_id = timer_id.clone();
 
     let source_id = glib::timeout_add_seconds_local(interval_secs, move || {
         let article_model = article_model.clone();
         let sidebar_model = sidebar_model.clone();
         let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
 
         let (sender, receiver) = async_channel::bounded::<()>(1);
         std::thread::spawn(move || {
@@ -339,7 +441,8 @@ fn start_auto_refresh(
             let _ = receiver.recv().await;
             sidebar::refresh_sidebar(&sidebar_model);
             let feed_id = *current_feed_id.borrow();
-            refresh_articles(&article_model, feed_id);
+            let search = current_search.borrow().clone();
+            refresh_articles(&article_model, feed_id, search.as_deref());
         });
 
         glib::ControlFlow::Continue
@@ -348,12 +451,18 @@ fn start_auto_refresh(
     *timer_id.borrow_mut() = Some(source_id);
 }
 
-fn refresh_articles(model: &gio::ListStore, feed_id: Option<i64>) {
+fn refresh_articles(model: &gio::ListStore, feed_id: Option<i64>, search_query: Option<&str>) {
     model.remove_all();
 
-    let articles = match feed_id {
-        Some(id) => database::get_articles_for_feed(id).unwrap_or_default(),
-        None => database::get_all_articles().unwrap_or_default(),
+    let articles = match search_query
+        .map(|q| q.trim())
+        .filter(|q| !q.is_empty())
+    {
+        Some(q) => database::search_articles(feed_id, q).unwrap_or_default(),
+        None => match feed_id {
+            Some(id) => database::get_articles_for_feed(id).unwrap_or_default(),
+            None => database::get_all_articles().unwrap_or_default(),
+        },
     };
 
     for article in &articles {

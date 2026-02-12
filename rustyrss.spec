@@ -1,6 +1,6 @@
 Name:           rustyrss
-Version:        0.1.2
-Release:        3%{?dist}
+Version:        0.1.3
+Release:        4%{?dist}
 Summary:        A GTK4/libadwaita RSS reader
 
 License:        MIT
@@ -36,3 +36,7 @@ install -m 644 %{_sourcedir}/rustyrss-256.png %{buildroot}%{_datadir}/icons/hico
 %{_datadir}/icons/hicolor/48x48/apps/rustyrss.png
 %{_datadir}/icons/hicolor/128x128/apps/rustyrss.png
 %{_datadir}/icons/hicolor/256x256/apps/rustyrss.png
+
+%changelog
+* Thu Feb 12 2026 RustyRSS Developers <noreply@example.com> - 0.1.3-4
+- Add article search UI and database search support.

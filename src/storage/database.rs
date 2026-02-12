@@ -253,6 +253,41 @@ pub fn get_all_articles() -> Result<Vec<Article>> {
     })
 }
 
+pub fn search_articles(feed_id: Option<i64>, query: &str) -> Result<Vec<Article>> {
+    let pattern = format!("%{}%", query.to_lowercase());
+    with_db(|conn| {
+        let articles = if let Some(feed_id) = feed_id {
+            let mut stmt = conn.prepare(
+                "SELECT a.id, a.feed_id, a.remote_id, a.title, a.author, a.summary, a.content, a.url, a.published, a.is_read, a.is_saved, f.title
+                 FROM articles a JOIN feeds f ON a.feed_id = f.id
+                 WHERE a.feed_id = ?1
+                   AND (
+                        lower(a.title) LIKE ?2
+                     OR lower(a.summary) LIKE ?2
+                     OR lower(a.content) LIKE ?2
+                   )
+                 ORDER BY a.published DESC, a.id DESC"
+            )?;
+            let rows = stmt.query_map(params![feed_id, pattern], map_article_row)?;
+            rows.collect::<Result<Vec<_>>>()?
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT a.id, a.feed_id, a.remote_id, a.title, a.author, a.summary, a.content, a.url, a.published, a.is_read, a.is_saved, f.title
+                 FROM articles a JOIN feeds f ON a.feed_id = f.id
+                 WHERE (
+                        lower(a.title) LIKE ?1
+                     OR lower(a.summary) LIKE ?1
+                     OR lower(a.content) LIKE ?1
+                   )
+                 ORDER BY a.published DESC, a.id DESC"
+            )?;
+            let rows = stmt.query_map(params![pattern], map_article_row)?;
+            rows.collect::<Result<Vec<_>>>()?
+        };
+        Ok(articles)
+    })
+}
+
 pub fn mark_article_read(article_id: i64) -> Result<()> {
     with_db(|conn| {
         conn.execute(
