@@ -408,6 +408,28 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     sidebar::refresh_sidebar(&sidebar_model);
     refresh_articles(&article_model, None, None);
 
+    // Fetch updates from all feeds on startup
+    {
+        let article_model = article_model.clone();
+        let sidebar_model = sidebar_model.clone();
+        let current_feed_id = current_feed_id.clone();
+        let current_search = current_search.clone();
+
+        let (sender, receiver) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            refresh_all_feeds();
+            let _ = sender.send_blocking(());
+        });
+
+        glib::spawn_future_local(async move {
+            let _ = receiver.recv().await;
+            sidebar::refresh_sidebar(&sidebar_model);
+            let feed_id = *current_feed_id.borrow();
+            let search = current_search.borrow().clone();
+            refresh_articles(&article_model, feed_id, search.as_deref());
+        });
+    }
+
     // Auto-refresh with configurable interval
     {
         let timer_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));

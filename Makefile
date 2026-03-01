@@ -1,4 +1,4 @@
-.PHONY: deb
+.PHONY: deb pkg
 
 APP_NAME := rustyrss
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -29,3 +29,8 @@ deb:
 	mkdir -p "$(OUT_DIR)"
 	dpkg-deb --build --root-owner-group "$(STAGE_DIR)" "$(OUT_FILE)"
 	@echo "Built $(OUT_FILE)"
+
+pkg:
+	cargo build --release
+	PKGDEST=$(CURDIR)/packages makepkg -sf
+	@echo "Built packages/rustyrss-$(VERSION)-1-x86_64.pkg.tar.zst"
