@@ -1,9 +1,0 @@
-[Desktop Entry]
-Name=RustyRSS
-Comment=A GTK4 RSS reader
-Exec=rustyrss
-Icon=rustyrss
-Terminal=false
-Type=Application
-Categories=Network;Feed;News;GTK;
-Keywords=rss;feed;reader;news;atom;

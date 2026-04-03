@@ -1,0 +1,29 @@
+[package]
+name = "rustyrss"
+version = "0.4.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+feed-rs = "2"
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+ammonia = "4"
+html2text = "0.14"
+webbrowser = "1"
+url = "2"
+chrono = "0.4"
+md-5 = "0.10"
+log = "0.4"
+env_logger = "0.11"
+dirs = "6"
